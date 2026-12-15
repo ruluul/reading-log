@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Reading Log</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#faf7f2;--card:#fff;--ink:#2b2622;--mute:#7a7068;--line:#e7dfd4;--acc:#b5532f;--acc2:#f3e3d8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1b1815;--card:#262220;--ink:#efe8df;--mute:#a1968a;--line:#3a342f;--acc:#e08a63;--acc2:#3a2a22;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#1b1815;--card:#262220;--ink:#efe8df;--mute:#a1968a;--line:#3a342f;--acc:#e08a63;--acc2:#3a2a22;color-scheme:dark}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,"Times New Roman",serif}
+main{max-width:640px;margin:0 auto;padding:20px 16px 60px}
+h1{font-size:26px;margin:8px 0 18px}h2{font-size:18px;margin:0 0 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,textarea{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+textarea{min-height:90px;resize:vertical}
+label{display:block;font:600 13px system-ui,sans-serif;color:var(--mute);margin:12px 0 4px}
+button{font:600 14px system-ui,sans-serif;border:0;border-radius:10px;padding:10px 14px;cursor:pointer;background:var(--acc);color:#fff}
+button.ghost{background:transparent;color:var(--mute);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+.chip{background:var(--bg);color:var(--ink);border:1px solid var(--line);font-weight:500}
+.chip.on{background:var(--acc2);border-color:var(--acc);color:var(--acc)}
+.mute{color:var(--mute);font:14px system-ui,sans-serif}
+.bar{height:8px;background:var(--line);border-radius:99px;overflow:hidden;margin:8px 0 4px}
+.bar i{display:block;height:100%;background:var(--acc)}
+.book{cursor:pointer}.book h2{margin-bottom:2px}
+.recap{background:var(--acc2);border-radius:12px;padding:12px 14px;margin-top:12px}
+.recap b{font:700 12px system-ui,sans-serif;color:var(--acc);text-transform:uppercase;letter-spacing:.05em}
+.log{border-left:3px solid var(--acc2);padding:2px 0 2px 12px;margin:14px 0}
+.small{width:auto;display:inline-block}
+.err{color:#c0392b;font:14px system-ui,sans-serif}
+</style>
+</head>
+<body>
+<main id="app"><p class="mute">Memuat…</p></main>
+<script>
+const $=s=>document.querySelector(s),app=$("#app");
+const FEEL=["😍 Suka banget","🙂 Lumayan","😐 Biasa aja","😴 Bosen","🤯 Mind blown","😢 Sedih"];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const nowT=()=>new Date().toTimeString().slice(0,5);
+const fmt=d=>d?new Date(d+"T00:00:00").toLocaleDateString("id-ID",{day:"numeric",month:"short",year:"numeric"}):"";
+let books=[],view=null,db=null,uid=null,sample=null,draft=null,canSearch=false;
+
+// ---- storage: db (privat, sinkron antar device) atau localStorage kalau db tidak ada
+const LS="reading-log-v1";
+async function persist(b){
+  try{localStorage.setItem(LS,JSON.stringify(books))}catch(e){toast("Gagal menyimpan: "+(e.message||e))}
+}
+async function remove(b){
+  books=books.filter(x=>x.id!==b.id);persist(b);
+}
+function toast(m){const e=document.createElement("div");e.className="err";e.textContent=m;app.prepend(e);setTimeout(()=>e.remove(),4000)}
+async function load(){
+  try{books=JSON.parse(localStorage.getItem(LS)||"[]")}catch(e){books=[]}
+  render();
+}
+
+// ---- helpers
+const lastLog=b=>b.logs.length?b.logs[b.logs.length-1]:null;
+const pct=b=>{const l=lastLog(b);return b.pages&&l?Math.min(100,Math.round(l.page/b.pages*100)):0};
+function render(){view?detail(books.find(b=>b.id===view)):list()}
+
+function list(){
+  const items=[...books].sort((a,b)=>(lastLog(b)?.date||b.start).localeCompare(lastLog(a)?.date||a.start));
+  app.innerHTML=`<h1>📚 Reading Log</h1>
+  <div class="card"><h2>Mulai baca buku baru</h2>
+    <label>Judul buku</label><input id="t" placeholder="Misal: Piranesi">
+    <div class="row" style="margin-top:10px"><button id="find">Cari jumlah halaman</button><button class="ghost" id="manual">Isi manual</button></div>
+    <div id="res"></div></div>
+  ${items.length?items.map(b=>{const l=lastLog(b);return `<div class="card book" data-id="${b.id}"><h2>${esc(b.title)}</h2>
+    <div class="mute">${esc(b.author||"")}${b.author?" · ":""}mulai ${fmt(b.start)}</div>
+    <div class="bar"><i style="width:${pct(b)}%"></i></div>
+    <div class="mute">${l?`hal. ${l.page}`:"belum ada update"} / ${b.pages||"?"} · ${pct(b)}%</div></div>`}).join(""):`<p class="mute">Belum ada buku. Tambah yang pertama di atas.</p>`}`;
+  $("#find").onclick=find;$("#manual").onclick=()=>{draft={title:$("#t").value.trim(),author:"",pages:""};draftUI()};
+  app.querySelectorAll(".book").forEach(e=>e.onclick=()=>{view=e.dataset.id;render();scrollTo(0,0)});
+  if(draft)draftUI();
+  app.insertAdjacentHTML("beforeend",`<div class="row" style="margin-top:24px"><button class="ghost" id="exp">Backup data</button><button class="ghost" id="imp">Restore dari backup</button><input type="file" id="impf" accept=".json" hidden></div>`);
+  $("#exp").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(books)],{type:"application/json"}));a.download="reading-log-backup.json";a.click()};
+  $("#imp").onclick=()=>$("#impf").click();
+  $("#impf").onchange=async e=>{try{const d=JSON.parse(await e.target.files[0].text());if(!Array.isArray(d))throw 0;books=d;persist();render()}catch(x){toast("File backup tidak valid")}};
+}
+
+async function find(){
+  const title=$("#t").value.trim(); if(!title)return;
+  const btn=$("#find");btn.disabled=true;btn.textContent="Mencari…";
+  try{
+    const r=await fetch("https://openlibrary.org/search.json?limit=1&fields=title,author_name,number_of_pages_median&title="+encodeURIComponent(title));
+    const d=(await r.json()).docs[0];
+    if(!d)throw 0;
+    draft={title:d.title||title,author:(d.author_name||[])[0]||"",pages:d.number_of_pages_median||""};
+    draftUI(false,!draft.pages);
+  }catch(e){draft={title,author:"",pages:""};$("#res").innerHTML=`<p class="err">Nggak ketemu atau gagal cari, isi manual ya.</p>`;draftUI(true)}
+  btn.disabled=false;btn.textContent="Cari jumlah halaman";
+}
+function draftUI(keep,missing){
+  const r=$("#res");const note=keep?r.innerHTML:"";
+  r.innerHTML=note+`<label>Judul</label><input id="dt" value="${esc(draft.title)}">
+   <label>Penulis</label><input id="da" value="${esc(draft.author)}">
+   <label>Jumlah halaman ${missing?"(tidak ketemu, isi manual)":"(dari Open Library, cek lagi kalau perlu)"}</label><input id="dp" type="number" min="1" value="${esc(draft.pages)}">
+   <label>Tanggal mulai</label><input id="ds" type="date" value="${today()}">
+   <div class="row" style="margin-top:12px"><button id="add">Mulai baca</button></div>`;
+  $("#add").onclick=async()=>{
+    const title=$("#dt").value.trim();if(!title)return;
+    const b={id:"b"+Date.now(),title,author:$("#da").value.trim(),pages:+$("#dp").value||0,start:$("#ds").value||today(),logs:[]};
+    books.push(b);draft=null;await persist(b);view=b.id;render();
+  };
+}
+
+function chars(b){
+  const a=[...(b.chars||[])].sort((x,y)=>/main|utama/i.test(y.role)-/main|utama/i.test(x.role));
+  return a.length?a.map(c=>`<div class="log"><b>${esc(c.name)}</b> <span class="mute">${esc(c.role||"")}</span>${c.desc?`<div>${esc(c.desc).replace(/\n/g,"<br>")}</div>`:""}<div class="row" style="margin-top:4px"><button class="ghost" data-e="${c.id}">Edit</button><button class="ghost" data-x="${c.id}">Hapus</button></div></div>`).join(""):`<p class="mute">Belum ada karakter.</p>`;
+}
+function detail(b){
+  if(!b){view=null;return list()}
+  const l=lastLog(b);let feel="";
+  app.innerHTML=`<button class="ghost" id="back">← Semua buku</button>
+  <h1 style="margin-bottom:2px">${esc(b.title)}</h1><div class="mute">${esc(b.author||"")}</div>
+  <div class="card" style="margin-top:14px">
+    <div class="bar"><i style="width:${pct(b)}%"></i></div>
+    <div class="mute">${l?`hal. ${l.page}`:"belum mulai"} / ${b.pages||"?"} · ${pct(b)}%</div>
+    <div class="row" style="margin-top:10px"><div><label style="margin-top:0">Mulai baca</label><input class="small" id="bs" type="date" value="${b.start}"></div>
+    <div><label style="margin-top:0">Total halaman</label><input class="small" id="bp" type="number" style="width:110px" value="${b.pages||""}"></div></div>
+    ${l&&l.premise?`<div class="recap"><b>Ceritanya sejauh ini (hal. ${l.page})</b><p style="margin:6px 0 0">${esc(l.premise).replace(/\n/g,"<br>")}</p></div>`:""}
+  </div>
+  <div class="card"><h2>Karakter</h2>
+    <div id="cl">${chars(b)}</div>
+    <label id="chl">Tambah karakter</label>
+    <input id="cn" placeholder="Nama karakter">
+    <input id="cr" list="roles" placeholder="Role, misal Main character / Sahabat main char" style="margin-top:8px">
+    <datalist id="roles"><option value="Main character"><option value="Sahabat main char"><option value="Love interest"><option value="Musuh / antagonis"><option value="Keluarga main char"><option value="Mentor"><option value="Karakter pendukung"></datalist>
+    <textarea id="cd" placeholder="Gimana karakternya? Sifat, kesan, hal yang bikin penasaran…" style="margin-top:8px"></textarea>
+    <div class="row" style="margin-top:10px"><button id="csave">Tambah karakter</button><button class="ghost" id="ccancel" hidden>Batal</button></div></div>
+  <div class="card"><h2>Update progres</h2>
+    <label>Sampai halaman berapa?</label><input id="lp" type="number" min="0" placeholder="${l?l.page:"0"}">
+    <label>Gimana perasaanmu soal buku ini?</label><div class="row" id="fe">${FEEL.map(f=>`<button class="chip" data-f="${f}">${f}</button>`).join("")}</div>
+    <label>Premis sejauh ini</label><textarea id="lm" placeholder="Siapa tokohnya, apa yang lagi terjadi, apa yang kamu penasaran…">${l&&l.premise?esc(l.premise):""}</textarea>
+    <label>Tanggal dan jam</label><div class="row"><input id="ld" type="date" value="${today()}" style="width:auto"><input id="lt" type="time" value="${nowT()}" style="width:auto"></div>
+    <div class="row" style="margin-top:12px"><button id="save">Simpan update</button></div></div>
+  <h2>Riwayat</h2>
+  ${b.logs.length?[...b.logs].reverse().map(x=>`<div class="log"><div class="mute">${fmt(x.date)}${x.time?", "+x.time:""} · hal. ${x.page} ${x.feeling?"· "+esc(x.feeling):""}</div>${x.premise?`<div>${esc(x.premise).replace(/\n/g,"<br>")}</div>`:""}</div>`).join(""):`<p class="mute">Belum ada update.</p>`}
+  <div style="margin-top:28px"><button class="ghost" id="del">Hapus buku ini</button></div>`;
+  $("#back").onclick=()=>{view=null;render()};
+  $("#bs").onchange=e=>{b.start=e.target.value||b.start;persist(b)};
+  $("#bp").onchange=e=>{b.pages=+e.target.value||0;persist(b);detail(b)};
+  $("#fe").onclick=e=>{const c=e.target.closest(".chip");if(!c)return;feel=feel===c.dataset.f?"":c.dataset.f;
+    document.querySelectorAll("#fe .chip").forEach(x=>x.classList.toggle("on",x.dataset.f===feel))};
+  $("#save").onclick=async()=>{
+    const p=+$("#lp").value;if(!$("#lp").value||p<0)return toast("Isi dulu halamannya ya");
+    b.logs.push({date:$("#ld").value||today(),time:$("#lt").value||nowT(),page:p,feeling:feel,premise:$("#lm").value.trim()});
+    b.logs.sort((x,y)=>x.date.localeCompare(y.date)||(x.time||"").localeCompare(y.time||"")||x.page-y.page);
+    await persist(b);detail(b);scrollTo(0,0);
+  };
+  let ec=null;
+  const cReset=()=>{ec=null;["#cn","#cr","#cd"].forEach(s=>$(s).value="");$("#csave").textContent="Tambah karakter";$("#ccancel").hidden=true;$("#chl").textContent="Tambah karakter"};
+  $("#ccancel").onclick=cReset;
+  $("#csave").onclick=async()=>{const name=$("#cn").value.trim();if(!name)return toast("Isi nama karakternya dulu");
+    b.chars=b.chars||[];const v={name,role:$("#cr").value.trim(),desc:$("#cd").value.trim()};
+    if(ec)Object.assign(b.chars.find(c=>c.id===ec),v);else b.chars.push({id:"c"+Date.now(),...v});
+    await persist(b);detail(b)};
+  $("#cl").onclick=async e=>{const x=e.target.closest("button");if(!x)return;
+    if(x.dataset.e){const c=b.chars.find(c=>c.id===x.dataset.e);ec=c.id;$("#cn").value=c.name;$("#cr").value=c.role||"";$("#cd").value=c.desc||"";$("#csave").textContent="Simpan perubahan";$("#ccancel").hidden=false;$("#chl").textContent="Edit karakter";$("#cn").focus()}
+    else if(x.dataset.x){if(x.dataset.sure!=="1"){x.dataset.sure="1";x.textContent="Yakin?";return}b.chars=b.chars.filter(c=>c.id!==x.dataset.x);await persist(b);detail(b)}};
+  let armed=false;$("#del").onclick=async e=>{if(!armed){armed=true;e.target.textContent="Yakin? Klik lagi untuk hapus";return}await remove(b);view=null;render()};
+}
+load();
+</script>
+</body>
+</html>
