@@ -3,7 +3,6 @@
 <head>
 <meta charset="utf-8">
 <title>Reading Log</title>
-<meta name="claude:search" content="Aplikasi pencatat progres membaca buku. Kamu tambah judul buku, jumlah halaman dicari otomatis, upload cover, lalu mencatat halaman terakhir, perasaan, dan premis cerita sejauh ini, plus daftar karakter dan kosakata baru. Tampilan ringkas dengan bagian yang bisa dibuka tutup, seperti reading journal pribadi.">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#faf7f2;--card:#fff;--ink:#2b2622;--mute:#7a7068;--line:#e7dfd4;--acc:#b5532f;--acc2:#f3e3d8;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -57,25 +56,14 @@ let books=[],view=null,db=null,uid=null,sample=null,draft=null,canSearch=false;
 // ---- storage: db (privat, sinkron antar device) atau localStorage kalau db tidak ada
 const LS="reading-log-v1";
 async function persist(b){
-  try{ if(db) await db.doc("data/users/"+uid+"/"+b.id).set(b);
-       else localStorage.setItem(LS,JSON.stringify(books)); }
-  catch(e){ toast("Gagal menyimpan: "+(e.message||e)); }
+  try{localStorage.setItem(LS,JSON.stringify(books))}catch(e){toast("Gagal menyimpan: "+(e.message||e))}
 }
 async function remove(b){
-  books=books.filter(x=>x.id!==b.id);
-  try{ if(db) await db.doc("data/users/"+uid+"/"+b.id).delete(); else localStorage.setItem(LS,JSON.stringify(books)); }catch(e){}
+  books=books.filter(x=>x.id!==b.id);persist(b);
 }
-function toast(m){const e=document.createElement("div");e.className="err";e.textContent=m;app.prepend(e);setTimeout(()=>e.remove(),4000)}
+function toast(m,ok){const e=document.createElement("div");e.className=ok?"mute":"err";e.textContent=m;app.prepend(e);setTimeout(()=>e.remove(),4000)}
 async function load(){
-  try{
-    const user=await claude.use("user"); db=await claude.use("db");
-    if(db&&user){uid=await user.id();
-      const snap=await Promise.race([db.collection("data/users/"+uid).get(),new Promise((_,r)=>setTimeout(r,10000))]);
-      books=snap.docs.map(d=>d.data());
-    } else db=null;
-  }catch(e){db=null}
-  if(!db){try{books=JSON.parse(localStorage.getItem(LS)||"[]")}catch(e){books=[]}}
-  try{sample=await claude.use("sample"); canSearch=!!(sample&&(await sample.limits()).webSearch)}catch(e){}
+  try{books=JSON.parse(localStorage.getItem(LS)||"[]")}catch(e){books=[]}
   render();
 }
 
@@ -98,25 +86,31 @@ function list(){
   $("#find").onclick=find;$("#manual").onclick=()=>{draft={title:$("#t").value.trim(),author:"",pages:""};draftUI()};
   app.querySelectorAll(".book").forEach(e=>e.onclick=()=>{view=e.dataset.id;OPEN.clear();render();scrollTo(0,0)});
   if(draft)draftUI();
+  app.insertAdjacentHTML("beforeend",`<div class="row" style="margin-top:24px"><button class="ghost" id="exp">Backup data</button><button class="ghost" id="imp">Restore dari backup</button><input type="file" id="impf" accept=".json" hidden></div>`);
+  $("#exp").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(books)],{type:"application/json"}));a.download="reading-log-backup.json";a.click()};
+  $("#imp").onclick=()=>$("#impf").click();
+  $("#impf").onchange=async e=>{try{const f=e.target.files[0];if(!f)return;const d=JSON.parse(await f.text());if(!Array.isArray(d))throw 0;let n=0;
+    for(const x of d){if(!x||!x.id||!x.title)continue;const i=books.findIndex(b=>b.id===x.id);if(i>=0)books[i]=x;else books.push(x);await persist(x);n++}
+    render();toast("✓ "+n+" buku berhasil dipulihkan",true)}catch(x){toast("File backup tidak valid")}};
 }
 
 async function find(){
   const title=$("#t").value.trim(); if(!title)return;
-  const btn=$("#find");
-  if(!sample){draft={title,author:"",pages:""};$("#res").innerHTML=`<p class="err">Fitur pencarian otomatis belum tersedia di sini, isi halamannya manual ya.</p>`;draftUI(true);return}
-  btn.disabled=true;btn.textContent="Mencari…";
+  const btn=$("#find");btn.disabled=true;btn.textContent="Mencari…";
   try{
-    const r=await sample.json(`Cari di web jumlah halaman buku berjudul "${title}". Utamakan data dari Goodreads (edisi yang paling umum). Balas HANYA JSON tanpa teks lain: {"title":"judul resmi","author":"penulis","pages":angka atau null}`,canSearch?{webSearch:true}:{});
-    draft={title:r.title||title,author:r.author||"",pages:r.pages||""};
-    draftUI(false,!r.pages);
-  }catch(e){draft={title,author:"",pages:""};$("#res").innerHTML=`<p class="err">Gagal cari otomatis, isi manual ya.</p>`;draftUI(true)}
+    const r=await fetch("https://openlibrary.org/search.json?limit=1&fields=title,author_name,number_of_pages_median&title="+encodeURIComponent(title));
+    const d=(await r.json()).docs[0];
+    if(!d)throw 0;
+    draft={title:d.title||title,author:(d.author_name||[])[0]||"",pages:d.number_of_pages_median||""};
+    draftUI(false,!draft.pages);
+  }catch(e){draft={title,author:"",pages:""};$("#res").innerHTML=`<p class="err">Nggak ketemu atau gagal cari, isi manual ya.</p>`;draftUI(true)}
   btn.disabled=false;btn.textContent="Cari jumlah halaman";
 }
 function draftUI(keep,missing){
   const r=$("#res");const note=keep?r.innerHTML:"";
   r.innerHTML=note+`<label>Judul</label><input id="dt" value="${esc(draft.title)}">
    <label>Penulis</label><input id="da" value="${esc(draft.author)}">
-   <label>Jumlah halaman ${missing?"(tidak ketemu, isi manual)":"(hasil pencarian web, cek lagi kalau perlu)"}</label><input id="dp" type="number" min="1" value="${esc(draft.pages)}">
+   <label>Jumlah halaman ${missing?"(tidak ketemu, isi manual)":"(dari Open Library, cek lagi kalau perlu)"}</label><input id="dp" type="number" min="1" value="${esc(draft.pages)}">
    <label>Tanggal mulai</label><input id="ds" type="date" value="${today()}">
    <div class="row" style="margin-top:12px"><button id="add">Mulai baca</button></div>`;
   $("#add").onclick=async()=>{
